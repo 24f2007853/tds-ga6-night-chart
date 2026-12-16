@@ -1,7 +1,7 @@
-# Daily revenue chart extraction
+# TDS GA6: exact revenue from an interactive chart
 
-`report.json` holds the exact whole-dollar revenue for each date on the interactive chart.
-An AI agent wrote `extract.txt`, a Python/Playwright script that decodes the digit image
-embedded for each point and checks it against the plotted height.
+- `report.json`: assignment ID and whole-dollar revenue for each date code.
+- `extract.txt`: the Python/Playwright script that produced it, with rerun instructions.
 
-Rerun: save `extract.txt` as `extract.py`, set `CHART_URL` to your own chart link, run `python extract.py`.
+The chart page embeds each exact value as a small PNG of pixel-font digits. The script
+decodes those digits by exact glyph matching and checks each against its plotted height.

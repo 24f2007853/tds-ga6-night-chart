@@ -1,36 +1,54 @@
-"""Usage: CHART_URL="<your private chart link>" python extract.py   (needs playwright + chromium)
-Each chart point embeds a small PNG with the exact value drawn in a 5x7 bitmap font at 3x scale.
-This decodes each PNG in a browser canvas, matches glyphs exactly, and checks each value
-against the plotted point height (bucket = round(value / 5000))."""
-import os, re, json
+"""Usage: CHART_URL='<your private chart url>' python extract.py > report.json
+Needs: pip install playwright && playwright install chromium
+
+The page embeds one small PNG per date holding the exact revenue in a 5x7 pixel
+font (each font pixel is 3x3). This decodes each PNG by exact glyph matching and
+cross-checks it against the plotted height (bucket = round(value / 5000)).
+"""
+import json, os, re
 from playwright.sync_api import sync_playwright
+
 FONT = {
- '0':'01110 10001 10011 10101 11001 10001 01110', '1':'00100 01100 00100 00100 00100 00100 01110',
- '2':'01110 10001 00001 00010 00100 01000 11111', '3':'11110 00001 00001 01110 00001 00001 11110',
- '4':'00010 00110 01010 10010 11111 00010 00010', '5':'11111 10000 10000 11110 00001 00001 11110',
- '6':'01110 10000 10000 11110 10001 10001 01110', '7':'11111 00001 00010 00100 01000 01000 01000',
- '8':'01110 10001 10001 01110 10001 10001 01110', '9':'01110 10001 10001 01111 00001 00001 01110'}
-G = {v: k for k, v in FONT.items()}
-JS = '''async s=>{const m=new Image();m.src=s;await m.decode();const c=document.createElement('canvas');
-c.width=m.width;c.height=m.height;const x=c.getContext('2d');x.drawImage(m,0,0);
-const a=x.getImageData(0,0,c.width,c.height).data,o=[];for(let i=0;i<c.height;i++){const r=[];
-for(let j=0;j<c.width;j++)r.push(a[4*(i*c.width+j)]);o.push(r)}return o}'''
+ "0": ".###. #...# #..## #.#.# ##..# #...# .###.",
+ "1": "..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.",
+ "2": ".###. #...# ....# ...#. ..#.. .#... #####",
+ "3": "####. ....# ....# .###. ....# ....# ####.",
+ "4": "...#. ..##. .#.#. #..#. ##### ...#. ...#.",
+ "5": "##### #.... #.... ####. ....# ....# ####.",
+ "6": ".###. #.... #.... ####. #...# #...# .###.",
+ "7": "##### ....# ...#. ..#.. .#... .#... .#...",
+ "8": ".###. #...# #...# .###. #...# #...# .###.",
+ "9": ".###. #...# #...# .#### ....# ....# .###.",
+}
+GLYPH = {v: k for k, v in FONT.items()}
+JS = """async s=>{const i=new Image();i.src=s;await i.decode();
+const c=document.createElement('canvas');c.width=i.width;c.height=i.height;
+const x=c.getContext('2d');x.drawImage(i,0,0);
+const d=x.getImageData(0,0,i.width,i.height).data,o=[];
+for(let y=0;y<i.height;y+=3){const r=[];for(let k=0;k<i.width;k+=3)r.push(d[(y*i.width+k)*4]>127);o.push(r)}
+return o}"""
+
+def decode(grid):
+    bg = grid[0][0]
+    rows = ["".join("." if c == bg else "#" for c in r) for r in grid]
+    rows = [r for r in rows if "#" in r]
+    assert len(rows) == 7
+    out = ""
+    for x in range(1, len(rows[0]) - 4, 6):
+        g = " ".join(r[x:x + 5] for r in rows)
+        if "#" in g:
+            out += GLYPH[g]  # KeyError = unknown glyph, never a guess
+    return int(out)
+
 with sync_playwright() as p:
-    b = p.chromium.launch(); pg = b.new_page()
-    html = pg.goto(os.environ['CHART_URL']).text()
-    aid = re.search(r'Assignment ID: <code>(\w+)</code>', html).group(1)
-    pts = json.loads(re.search(r'const \{type,points\}=(\{.*?\});?\n', html).group(1))['points']
+    page = p.chromium.launch().new_page()
+    page.goto(os.environ["CHART_URL"], wait_until="networkidle")
+    html = page.content()
+    assignment = re.search(r"Assignment ID: <code>([^<]+)</code>", html).group(1)
+    points = json.loads(re.search(r"const \{type,points\}=(\{.*?\});\n", html).group(1))["points"]
     values = {}
-    for q in pts:
-        r = pg.evaluate(JS, q['image']); bg = r[0][0]
-        on = [[abs(v - bg) > 90 for v in row] for row in r]
-        y0 = next(i for i, row in enumerate(on) if any(row))
-        s = ''
-        for x0 in range(3, len(on[0]) - 14, 18):
-            g = ' '.join(''.join('1' if on[y0 + 3*y + 1][x0 + 3*x + 1] else '0' for x in range(5)) for y in range(7))
-            if '1' in g: s += G[g]          # KeyError = unknown glyph, never guess
-        values[q['label']] = int(s)
-        assert abs(int(s) / 5000 - q['bucket']) <= 0.51, (q['label'], s, q['bucket'])
-    b.close()
-os.makedirs('out', exist_ok=True)
-json.dump({'assignment': aid, 'values': values}, open('out/report.json', 'w'), indent=1)
+    for q in points:
+        v = decode(page.evaluate(JS, q["image"]))
+        assert abs(v / 5000 - q["bucket"]) <= 0.51, (q["label"], v)
+        values[q["label"]] = v
+print(json.dumps({"assignment": assignment, "values": values}, indent=2))
