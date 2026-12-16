@@ -1,6 +1,7 @@
-# Daily revenue extraction
+# Daily revenue chart extraction
 
-`report.json` holds the exact whole-dollar revenue for each date on an interactive chart.
-The chart embeds each exact value as a small digit image. `extract.txt` is the Python/Playwright
-script that decodes those images and checks each value against its plotted height.
-To rerun: save it as `extract.py`, then `CHART_URL="<your own chart link>" python extract.py`.
+`report.json` holds the exact whole-dollar revenue for each date on the interactive chart.
+An AI agent wrote `extract.txt`, a Python/Playwright script that decodes the digit image
+embedded for each point and checks it against the plotted height.
+
+Rerun: save `extract.txt` as `extract.py`, set `CHART_URL` to your own chart link, run `python extract.py`.
